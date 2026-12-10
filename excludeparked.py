@@ -37,6 +37,35 @@ def thread_safe_print(message):
     lock.release()
 
 
+# Assets and markup of current parking networks. Each one is served only on parked pages
+# of a single network, so it does not match the networks' own homepages.
+PARKING_NETWORK_PATTERN = re.compile(
+    r'parking\.bodiscdn\.com'  # Bodis
+    r'|(?:c|js)\.parkingcrew\.net/|i\.cdnpark\.com/'  # ParkingCrew / Team Internet
+    r'|assets\.abovedomains\.com/'  # Above.com
+    r'|cdn[0-3]\.dan\.com/'  # Dan.com
+    r'|img1\.wsimg\.com/parking-lander/|window\.LANDER_SYSTEM\s*=\s*["\']PW["\']'  # GoDaddy
+    r'|lander\.parity\.domains/'  # Namecheap
+    # The whole page is a script that sends the browser to /lander. Served for domains
+    # parked with GoDaddy, Afternic, Dan.com, Bodis and Above.com.
+    r'|\A\s*<!DOCTYPE html><html><head><script>window\.onload=function\(\)\{'
+    r'window\.location\.href="/lander"\}</script></head></html>\s*\Z',
+    re.IGNORECASE)
+
+# Sale pages that parked domains redirect to. The pages themselves often answer a script
+# with a bot challenge or an error, so the redirect target is the signal.
+SALE_PAGE_REDIRECT_PATTERN = re.compile(
+    r'afternic\.com/forsale/'
+    r'|hugedomains\.com/domain_profile\.cfm\?d='
+    r'|buydomains\.com/lander/'
+    r'|sedo(?:parking)?\.com/search/',
+    re.IGNORECASE)
+
+
+def is_redirect_parked(location):
+    return bool(SALE_PAGE_REDIRECT_PATTERN.search(location))
+
+
 def is_content_parked(content):
     return any(re.findall(r'buy this domain|parked free|godaddy|is for sale'
                           r'|domain parking|renew now|this domain|namecheap|buy now for'
@@ -46,7 +75,9 @@ def is_content_parked(content):
                           r'|domian name has been registered|this domain may be for sale'
                           r'|domain name is available for sale|premium domain'
                           r'|this domain name|this domain has expired|domainpage.io'
-                          r'|sedoparking.com|parking-lander', content, re.IGNORECASE))
+                          r'|sedoparking.com|parking-lander', content, re.IGNORECASE)) \
+        or bool(PARKING_NETWORK_PATTERN.search(content)) \
+        or is_redirect_parked(content)
 
 
 # Follow valid redirects and examine destination content
@@ -65,6 +96,9 @@ def follow_url(url, timeout, allow_insecure, accept_new_domain, debug):
 
     if res.is_redirect:
         location = res.headers['location']
+        # A redirect to a sale page is parked: return the location, is_content_parked() matches it
+        if is_redirect_parked(location):
+            return location
         target_domain = urlparse(url).netloc
         redirect_domain = urlparse(location).netloc
         if target_domain == redirect_domain or 'www.' + target_domain == redirect_domain or accept_new_domain:
